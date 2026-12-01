@@ -18,7 +18,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass, field
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from core.state import OneTimeStore
 
@@ -62,9 +62,19 @@ class TokenVault:
                 f"No encryption key. Set {KEY_ENV} (generate one with "
                 "`python -c \"from core.vault import generate_key; print(generate_key())\"`)."
             )
-        self._fernet = Fernet(key)
+        # Comma-separated keys enable rotation: the first encrypts, all of them can decrypt.
+        raw = key.decode() if isinstance(key, bytes) else key
+        try:
+            self._fernet = MultiFernet([Fernet(k.strip()) for k in raw.split(",") if k.strip()])
+        except (ValueError, TypeError):
+            raise VaultError(f"{KEY_ENV} is not a valid Fernet key (32 url-safe base64 bytes).") from None
         self._lock = threading.Lock()
         self._db = sqlite3.connect(db_path, check_same_thread=False)
+        if db_path != ":memory:":
+            try:
+                os.chmod(db_path, 0o600)  # tokens are encrypted, but keep the file private anyway
+            except OSError:
+                pass
         self._db.execute(
             """CREATE TABLE IF NOT EXISTS tokens (
                    tenant TEXT NOT NULL,

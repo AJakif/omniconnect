@@ -52,6 +52,7 @@ def settings(tmp_path):
         providers={"google": ProviderCredentials("gid", "gsec"), "microsoft": ProviderCredentials("mid", "msec")},
         db_path=str(tmp_path / "omni.db"),
         public_url="http://testserver",
+        allow_insecure_public_url=True,
     )
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from core.capabilities.base import RawResponse
 from core.errors import BadRequest
@@ -47,12 +47,14 @@ class ProviderAdapter:
         if method not in RAW_METHODS:
             raise BadRequest(f"Unsupported method {method!r}.")
         parts = urlsplit(path)
+        decoded = unquote(unquote(parts.path))  # catch %2e%2e and double-encoded traversal
         if (
             parts.scheme
             or parts.netloc
             or path.startswith("//")
-            or "\\" in path
-            or any(seg == ".." for seg in parts.path.split("/"))
+            or "\\" in decoded
+            or any(ord(c) < 32 or ord(c) == 127 for c in path)
+            or any(seg == ".." for seg in decoded.split("/"))
         ):
             raise BadRequest("raw() takes a path relative to the provider API root, not a full URL.")
         url = f"{self.api_base}/{path.lstrip('/')}"

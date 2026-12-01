@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hmac
 import logging
+import re
 from dataclasses import asdict
 from typing import Any
 
@@ -52,7 +53,9 @@ class RawBody(BaseModel):
 def create_app(settings: Settings | None = None, http: httpx.Client | None = None) -> FastAPI:
     svc = OmniConnect(settings or Settings.from_env(), http=http)
     api_key = svc.settings.api_key.encode()
-    app = FastAPI(title="OmniConnect", version="0.1.0", docs_url="/docs", openapi_url="/openapi.json")
+    docs = svc.settings.enable_docs
+    app = FastAPI(title="OmniConnect", version="0.1.0", docs_url="/docs" if docs else None,
+                  openapi_url="/openapi.json" if docs else None, redoc_url=None)
     app.state.svc = svc
 
     def require_key(authorization: str | None = Header(None)) -> None:
@@ -93,6 +96,9 @@ def create_app(settings: Settings | None = None, http: httpx.Client | None = Non
         resp.headers["Cache-Control"] = "no-store"
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "no-referrer"  # callback URLs carry ?code=
+        resp.headers["X-Frame-Options"] = "DENY"
+        if not (docs and request.url.path in ("/docs", "/openapi.json")):
+            resp.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
         return resp
 
     # ---- misc ----------------------------------------------------------
@@ -149,8 +155,9 @@ def create_app(settings: Settings | None = None, http: httpx.Client | None = Non
         try:
             svc.strategy(provider)
             if error or not state or not code:
+                safe = re.sub(r"[^A-Za-z0-9_.-]", "", error or "") or "missing_code"
                 raise AuthError(
-                    f"{provider.title()} did not authorize the connection ({error or 'missing code'}).",
+                    f"{provider.title()} did not authorize the connection ({safe}).",
                     provider=provider,
                 )
             svc.complete_connect(provider, state, code, request.cookies.get(BINDING_COOKIE))

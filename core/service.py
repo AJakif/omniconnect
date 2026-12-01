@@ -34,18 +34,20 @@ class ConfigError(Exception):
 @dataclass
 class ProviderCredentials:
     client_id: str
-    client_secret: str
+    client_secret: str = field(repr=False)
 
 
 @dataclass
 class Settings:
-    api_key: str
-    encryption_key: str
+    api_key: str = field(repr=False)
+    encryption_key: str = field(repr=False)
     providers: dict[str, ProviderCredentials] = field(default_factory=dict)
     db_path: str = "./data/omniconnect.db"
     public_url: str = "http://localhost:8080"
     post_connect_url: str | None = None  # where the browser lands after connect (fixed, never from a request)
     ms_tenant: str = "common"
+    enable_docs: bool = False  # /docs and /openapi.json are off by default
+    allow_insecure_public_url: bool = False
 
     def validate(self) -> None:
         if len(self.api_key) < MIN_API_KEY_LEN:
@@ -59,7 +61,19 @@ class Settings:
             )
         for url in (self.public_url, self.post_connect_url):
             if url and urlsplit(url).scheme not in ("http", "https"):
-                raise ConfigError(f"Invalid URL in settings: {url!r}")
+                raise ConfigError("PUBLIC_URL / POST_CONNECT_URL must be http(s) URLs.")
+        pub = urlsplit(self.public_url)
+        if pub.scheme == "http" and pub.hostname not in ("localhost", "127.0.0.1", "::1")                 and not self.allow_insecure_public_url:
+            raise ConfigError(
+                "OMNICONNECT_PUBLIC_URL must be https unless it is localhost "
+                "(OAuth codes and connect sessions would cross the network in clear text)."
+            )
+        from core.vault import VaultError, TokenVault
+
+        try:
+            TokenVault(":memory:", key=self.encryption_key).close()
+        except VaultError as exc:
+            raise ConfigError(str(exc)) from None
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "Settings":
@@ -77,6 +91,8 @@ class Settings:
             public_url=env.get("OMNICONNECT_PUBLIC_URL", "http://localhost:8080").rstrip("/"),
             post_connect_url=env.get("OMNICONNECT_POST_CONNECT_URL") or None,
             ms_tenant=env.get("OMNICONNECT_MICROSOFT_TENANT", "common"),
+            enable_docs=env.get("OMNICONNECT_ENABLE_DOCS") == "1",
+            allow_insecure_public_url=env.get("OMNICONNECT_ALLOW_INSECURE_URL") == "1",
         )
         s.validate()
         return s
