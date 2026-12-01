@@ -1,0 +1,13 @@
+.git
+.claude
+.env
+.env.*
+!.env.example
+project_docs
+tests
+sdk
+data
+*.db
+__pycache__
+*.pyc
+.venv

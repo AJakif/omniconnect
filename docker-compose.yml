@@ -1,0 +1,18 @@
+services:
+  omniconnect:
+    build: .
+    image: omniconnect:0.1
+    env_file: .env # created by `python scripts/init_env.py`
+    ports:
+      # Bound to localhost on purpose. Put a TLS reverse proxy in front before exposing it.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - omniconnect-data:/data
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+
+volumes:
+  omniconnect-data:

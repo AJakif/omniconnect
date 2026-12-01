@@ -235,3 +235,8 @@ dist/
 
 # Project docs (local planning, not published)
 project_docs/
+
+# Keep the committed template, ignore real secrets and local data
+!.env.example
+/data/
+*.db
