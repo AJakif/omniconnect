@@ -41,3 +41,16 @@ def oauth2_config(client_id: str, client_secret: str, redirect_uri: str, scopes:
 @register(CONNECTOR_ID)
 class GoogleConnector:
     manifest = MANIFEST
+    oauth2_config = staticmethod(oauth2_config)
+
+    @staticmethod
+    def file_store(session):
+        from core.connectors.google.drive import GoogleDriveFileStore
+
+        return GoogleDriveFileStore(session)
+
+    @staticmethod
+    def mail_box(session):
+        from core.connectors.google.gmail import GmailMailBox
+
+        return GmailMailBox(session)
