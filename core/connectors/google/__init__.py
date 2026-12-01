@@ -30,6 +30,8 @@ def oauth2_config(client_id: str, client_secret: str, redirect_uri: str, scopes:
         authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
         token_url="https://oauth2.googleapis.com/token",
         redirect_uri=redirect_uri,
+        revoke_url="https://oauth2.googleapis.com/revoke",
+        display_name="Google",
         scopes=scopes or DEFAULT_SCOPES,
         # offline + consent => Google always returns a refresh_token.
         extra_authorize_params={"access_type": "offline", "prompt": "consent"},

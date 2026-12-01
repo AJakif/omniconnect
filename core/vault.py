@@ -20,6 +20,8 @@ from dataclasses import asdict, dataclass, field
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from core.state import OneTimeStore
+
 DEFAULT_TENANT = "default"
 KEY_ENV = "OMNICONNECT_ENCRYPTION_KEY"
 
@@ -74,6 +76,15 @@ class TokenVault:
                )"""
         )
         self._db.commit()
+        # Shared single-use records (OAuth state, connect sessions) live in the same file.
+        self.one_time = OneTimeStore(db_path, self._fernet)
+
+    def exists(self, end_user: str, connector_id: str, tenant: str = DEFAULT_TENANT) -> bool:
+        with self._lock:
+            return self._db.execute(
+                "SELECT 1 FROM tokens WHERE tenant=? AND end_user=? AND connector_id=?",
+                (tenant, end_user, connector_id),
+            ).fetchone() is not None
 
     def put(self, end_user: str, connector_id: str, token: TokenRecord, tenant: str = DEFAULT_TENANT) -> None:
         payload = json.dumps(
