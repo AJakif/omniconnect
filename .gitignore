@@ -240,3 +240,5 @@ project_docs/
 !.env.example
 /data/
 *.db
+/.claude/settings.json
+/.claude/settings.local.json
