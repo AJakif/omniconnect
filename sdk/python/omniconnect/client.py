@@ -44,12 +44,17 @@ class OmniConnect:
         return body
 
     # ---- connect lifecycle ---------------------------------------------
-    def connect_url(self, provider: str, end_user: str) -> str:
-        """URL to send the end user to so they can authorize `provider`."""
+    def connect_session(self, provider: str, end_user: str) -> dict:
+        """Create a single-use connect session: {"connect_url", "session_token", "expires_in"}.
+        Safe to hand `connect_url` to a browser or the widget; it never contains your API key."""
         body = {"end_user": end_user}
         if self._tenant:
             body["tenant"] = self._tenant
-        return self._call("POST", f"/v1/connect/{provider}", json=body)["authorize_url"]
+        return self._call("POST", f"/v1/connect/{provider}", json=body)
+
+    def connect_url(self, provider: str, end_user: str) -> str:
+        """URL to send the end user's browser to so they can authorize `provider` (valid 10 min, single use)."""
+        return self.connect_session(provider, end_user)["connect_url"]
 
     def is_connected(self, provider: str, end_user: str) -> bool:
         return bool(self._call("GET", f"/v1/connections/{provider}", params={"end_user": end_user})["connected"])

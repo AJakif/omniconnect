@@ -1,7 +1,5 @@
 """The SDK is exercised against the real API app (no parallel logic to drift)."""
 
-from urllib.parse import parse_qs, urlparse
-
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +16,7 @@ from omniconnect import (
     ReconnectRequired,
     Unauthorized,
 )
-from tests.conftest import API_KEY
+from tests.conftest import API_KEY, callback_in_browser, start_in_browser
 
 
 @pytest.fixture
@@ -35,14 +33,14 @@ def oc(http):
 
 
 def browser_connect(http, oc, provider, user, code="auth-code"):
-    state = parse_qs(urlparse(oc.connect_url(provider, user)).query)["state"][0]
-    r = http.get(f"/v1/connect/{provider}/callback", params={"state": state, "code": code})  # browser: no key
-    assert r.status_code == 200
+    state = start_in_browser(http, oc.connect_url(provider, user))  # browser: no API key
+    assert callback_in_browser(http, provider, state, code).status_code == 200
 
 
 def test_quickstart_sequence_connect_then_mail_search(oc, http):
     url = oc.connect_url("google", end_user="alice")
-    assert url.startswith("https://accounts.google.com/")
+    assert "/v1/connect/start?session=ocs_" in url
+    assert oc.connect_session("google", "alice")["expires_in"] == 600
     assert oc.is_connected("google", "alice") is False
     browser_connect(http, oc, "google", "alice")
     assert oc.is_connected("google", "alice") is True

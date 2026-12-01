@@ -63,11 +63,29 @@ def client(settings, world):
         yield c
 
 
-def connect_flow(client, provider="google", end_user="alice", code="auth-code"):
-    """Do what a browser does: get the authorize URL, return to the callback (no API key)."""
+NOAUTH = {"Authorization": ""}
+
+
+def start_in_browser(browser, connect_url):
+    """The browser opens our start URL, gets a binding cookie, is redirected to the provider.
+    Returns the provider's `state`."""
+    start = browser.get(connect_url, follow_redirects=False, headers=NOAUTH)
+    assert start.status_code == 302, start.text
+    assert start.headers["location"].startswith(("https://accounts.google.com/", "https://login.microsoftonline.com/"))
+    return parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+
+
+def callback_in_browser(browser, provider, state, code="auth-code"):
+    return browser.get(
+        f"/v1/connect/{provider}/callback", params={"state": state, "code": code}, headers=NOAUTH, follow_redirects=False
+    )
+
+
+def connect_flow(client, provider="google", end_user="alice", code="auth-code", browser=None):
+    """Do what a real flow does: backend creates a session, browser starts it, provider
+    redirects back to the callback. `browser` defaults to the same client (shared cookies)."""
     r = client.post(f"/v1/connect/{provider}", json={"end_user": end_user})
     assert r.status_code == 200, r.text
-    state = parse_qs(urlparse(r.json()["authorize_url"]).query)["state"][0]
-    return client.get(
-        f"/v1/connect/{provider}/callback", params={"state": state, "code": code}, headers={"Authorization": ""}
-    )
+    browser = browser or client
+    state = start_in_browser(browser, r.json()["connect_url"])
+    return callback_in_browser(browser, provider, state, code)

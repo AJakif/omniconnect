@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import secrets
 import threading
 import time
@@ -54,14 +55,16 @@ class OAuth2Strategy:
         self._refresh_lock = threading.Lock()
 
     # ---- connect -------------------------------------------------------
-    def start_connect(self, end_user: str, tenant: str = DEFAULT_TENANT) -> str:
+    def start_connect(self, end_user: str, tenant: str = DEFAULT_TENANT, binding: str | None = None) -> str:
+        """`binding` ties the flow to one browser (a cookie nonce): without it, an attacker could
+        start a flow for their own end_user and trick a victim into approving it."""
         state = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         self.vault.one_time.put(
             _NS,
             state,
-            {"c": self.config.connector_id, "t": tenant, "u": end_user, "v": verifier},
+            {"c": self.config.connector_id, "t": tenant, "u": end_user, "v": verifier, "b": binding},
             STATE_TTL_SECONDS,
         )
         params = {
@@ -76,11 +79,16 @@ class OAuth2Strategy:
         }
         return f"{self.config.authorize_url}?{urlencode(params)}"
 
-    def complete_connect(self, state: str, code: str) -> TokenRecord:
+    def complete_connect(self, state: str, code: str, binding: str | None = None) -> TokenRecord:
         pending = self.vault.one_time.pop(_NS, state)  # single use
         if pending is None or pending["c"] != self.config.connector_id:
             raise AuthError(
                 "Connect session is invalid or expired; restart the connect flow.", provider=self.config.connector_id
+            )
+        if pending.get("b") and not hmac.compare_digest(str(pending["b"]), binding or ""):
+            raise AuthError(
+                "Connect session does not belong to this browser; restart the connect flow.",
+                provider=self.config.connector_id,
             )
         data = self._token_request(
             {

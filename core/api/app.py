@@ -14,9 +14,11 @@ from dataclasses import asdict
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, Header, Query, Request
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -25,6 +27,8 @@ from core.service import OmniConnect, Settings
 from core.vault import DEFAULT_TENANT
 
 log = logging.getLogger("omniconnect")
+WIDGET_JS = Path(__file__).parent / "static" / "omniconnect-connect.js"
+BINDING_COOKIE = "oc_connect"
 
 EndUser = Query(..., min_length=1, max_length=256, description="Your identifier for the end user")
 Tenant = Query(DEFAULT_TENANT, min_length=1, max_length=256)
@@ -103,28 +107,60 @@ def create_app(settings: Settings | None = None, http: httpx.Client | None = Non
     # ---- connect -------------------------------------------------------
     @app.post("/v1/connect/{provider}", dependencies=auth)
     def connect(provider: str, body: ConnectBody):
-        return {"authorize_url": svc.connect_url(provider, body.end_user, body.tenant)}
+        """Create a connect session. Send the end user's browser to `connect_url`
+        (or hand `connect_url` to the <omniconnect-connect> widget)."""
+        return svc.create_connect_session(provider, body.end_user, body.tenant)
+
+    def _finish(provider: str | None, exc: OmniConnectError | None, response: Response | None = None):
+        target = svc.post_connect_redirect(
+            provider=provider or "", **({"error": exc.code} if exc else {"connected": "true"})
+        )
+        if target:
+            out = RedirectResponse(target, status_code=303)
+            out.delete_cookie(BINDING_COOKIE, path="/v1/connect")
+            return out
+        if exc:
+            raise exc
+        return {"connected": True, "provider": provider}
+
+    @app.get("/v1/connect/start")
+    def connect_start(session: str = Query(..., min_length=8, max_length=256)):
+        # Browser-facing: the single-use session token is the credential (not the API key).
+        try:
+            url, binding, _ = svc.start_from_session(session)
+        except OmniConnectError as exc:
+            return _finish(None, exc)
+        out = RedirectResponse(url, status_code=302)
+        out.set_cookie(
+            BINDING_COOKIE, binding, max_age=600, path="/v1/connect", httponly=True, samesite="lax",
+            secure=svc.settings.public_url.startswith("https://"),
+        )
+        return out
 
     @app.get("/v1/connect/{provider}/callback")
     def callback(
+        request: Request,
         provider: str,
         state: str | None = Query(None, max_length=512),
         code: str | None = Query(None, max_length=4096),
         error: str | None = Query(None, max_length=128),
     ):
-        # Browser-facing (no API key); protected by the single-use, expiring state value.
+        # Browser-facing (no API key); protected by single-use state + the browser-binding cookie.
         try:
             svc.strategy(provider)
             if error or not state or not code:
-                raise AuthError(f"{provider.title()} did not authorize the connection ({error or 'missing code'}).", provider=provider)
-            svc.complete_connect(provider, state, code)
+                raise AuthError(
+                    f"{provider.title()} did not authorize the connection ({error or 'missing code'}).",
+                    provider=provider,
+                )
+            svc.complete_connect(provider, state, code, request.cookies.get(BINDING_COOKIE))
         except OmniConnectError as exc:
-            target = svc.post_connect_redirect(provider=provider, error=exc.code)
-            if target:
-                return RedirectResponse(target, status_code=303)
-            raise
-        target = svc.post_connect_redirect(provider=provider, connected="true")
-        return RedirectResponse(target, status_code=303) if target else {"connected": True, "provider": provider}
+            return _finish(provider, exc)
+        return _finish(provider, None)
+
+    @app.get("/widget/omniconnect-connect.js", include_in_schema=False)
+    def widget_js():
+        return FileResponse(WIDGET_JS, media_type="text/javascript")
 
     @app.get("/v1/connections/{provider}", dependencies=auth)
     def connection_status(provider: str, end_user: str = EndUser, tenant: str = Tenant):

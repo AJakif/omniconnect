@@ -123,20 +123,8 @@ class OmniConnect:
         return get_connector(self.strategy(provider).config.connector_id).mail_box(self.session(provider, end_user, tenant))
 
     # ---- connect lifecycle ----------------------------------------------
-    def connect_url(self, provider: str, end_user: str, tenant: str = DEFAULT_TENANT) -> str:
-        return self.strategy(provider).start_connect(_check_id(end_user, "end_user"), _check_id(tenant, "tenant"))
-
-    def complete_connect(self, provider: str, state: str, code: str) -> None:
-        self.strategy(provider).complete_connect(state, code)
-
-    def is_connected(self, provider: str, end_user: str, tenant: str = DEFAULT_TENANT) -> bool:
-        self.strategy(provider)
-        return self.vault.exists(_check_id(end_user, "end_user"), provider, tenant)
-
-    def revoke(self, provider: str, end_user: str, tenant: str = DEFAULT_TENANT) -> bool:
-        return self.strategy(provider).revoke(_check_id(end_user, "end_user"), _check_id(tenant, "tenant"))
-
-    # ---- connect sessions (for the browser widget) ---------------------
+    # Every flow starts at OUR /v1/connect/start URL so the browser gets a binding cookie
+    # before going to the provider (prevents login-CSRF / account-linking attacks).
     def create_connect_session(self, provider: str, end_user: str, tenant: str = DEFAULT_TENANT) -> dict:
         """Short-lived single-use token a browser can use to START a connect flow
         without ever holding the developer's API key."""
@@ -148,13 +136,33 @@ class OmniConnect:
             {"p": provider, "u": _check_id(end_user, "end_user"), "t": _check_id(tenant, "tenant")},
             SESSION_TTL_SECONDS,
         )
-        return {"session_token": token, "expires_in": SESSION_TTL_SECONDS}
+        return {
+            "session_token": token,
+            "connect_url": f"{self.settings.public_url}/v1/connect/start?session={token}",
+            "expires_in": SESSION_TTL_SECONDS,
+        }
 
-    def start_from_session(self, token: str) -> str:
+    def connect_url(self, provider: str, end_user: str, tenant: str = DEFAULT_TENANT) -> str:
+        return self.create_connect_session(provider, end_user, tenant)["connect_url"]
+
+    def start_from_session(self, token: str) -> tuple[str, str, str]:
+        """Consume a session. Returns (provider_authorize_url, binding_nonce, provider)."""
         data = self.vault.one_time.pop(_SESSIONS_NS, token)
         if data is None:
             raise BadRequest("Connect session is invalid, expired or already used.")
-        return self.connect_url(data["p"], data["u"], data["t"])
+        binding = secrets.token_urlsafe(24)
+        url = self.strategy(data["p"]).start_connect(data["u"], data["t"], binding=binding)
+        return url, binding, data["p"]
+
+    def complete_connect(self, provider: str, state: str, code: str, binding: str | None = None) -> None:
+        self.strategy(provider).complete_connect(state, code, binding)
+
+    def is_connected(self, provider: str, end_user: str, tenant: str = DEFAULT_TENANT) -> bool:
+        self.strategy(provider)
+        return self.vault.exists(_check_id(end_user, "end_user"), provider, tenant)
+
+    def revoke(self, provider: str, end_user: str, tenant: str = DEFAULT_TENANT) -> bool:
+        return self.strategy(provider).revoke(_check_id(end_user, "end_user"), _check_id(tenant, "tenant"))
 
     # ---- post-connect redirect -----------------------------------------
     def post_connect_redirect(self, **params: str) -> str | None:
