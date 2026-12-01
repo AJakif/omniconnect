@@ -63,3 +63,9 @@ class RateLimited(OmniConnectError):
 
 class ProviderError(OmniConnectError):
     code, status = "provider_error", 502
+
+
+class Unauthorized(OmniConnectError):
+    """Missing or wrong OmniConnect API key (not a provider credential)."""
+
+    code, status = "unauthorized", 401
