@@ -10,7 +10,9 @@ git clone https://github.com/AJakif/omniconnect && cd omniconnect
 python scripts/init_env.py      # writes .env with a generated API key + encryption key
 ```
 
-## 2. Register an OAuth app (one-time, about 3 minutes)
+## 2. Register an OAuth app (one-time, about 10 minutes)
+
+**Full click-by-click guide with troubleshooting: [oauth-setup.md](oauth-setup.md).** Short version:
 
 Use redirect URI `http://localhost:8080/v1/connect/<provider>/callback`.
 
@@ -33,6 +35,13 @@ Default scopes are **read-only**. Anything more is opt-in.
 ```bash
 docker compose up -d --build
 curl localhost:8080/healthz      # {"status":"ok"}
+```
+
+Verify your setup against the real provider (read-only, prints counts only):
+
+```bash
+export OMNICONNECT_API_KEY=...   # from .env
+python examples/smoke_test.py google alice
 ```
 
 ## 3. Install the SDK and connect an account

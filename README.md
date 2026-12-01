@@ -23,7 +23,7 @@ docker compose up -d --build
 pip install ./sdk/python
 ```
 
-Full walkthrough (including registering the Google/Microsoft OAuth app): [docs/quickstart.md](docs/quickstart.md).
+Full walkthrough: [docs/quickstart.md](docs/quickstart.md). Registering the Google/Microsoft OAuth app, step by step: [docs/oauth-setup.md](docs/oauth-setup.md).
 
 ## What v0.1 ships
 
