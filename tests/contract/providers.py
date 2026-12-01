@@ -160,5 +160,95 @@ def google_env(tmp_path) -> Env:
     return build_env("google", GoogleMock(), tmp_path, lambda: oauth2_config("cid", "sec", "http://x/cb"), "files/file1")
 
 
-# Provider id -> env builder. Microsoft is appended in slice 4.
-PROVIDERS: dict[str, Callable] = {"google": google_env}
+# ---- Microsoft --------------------------------------------------------------
+GRAPH = "https://graph.microsoft.com/v1.0"
+
+
+class MicrosoftMock(BaseMock):
+    FILES = {
+        "f1": dict(id="f1", name="Docs", size=4096, folder={"childCount": 1}, lastModifiedDateTime="2024-02-01T08:00:00Z",
+                   parentReference={"id": "root"}, webUrl="https://onedrive.test/f1"),
+        "file1": dict(id="file1", name="report.txt", size=11, file={"mimeType": "text/plain"},
+                      lastModifiedDateTime="2024-03-01T10:00:00Z", parentReference={"id": "root"},
+                      webUrl="https://onedrive.test/file1"),
+        "notes": dict(id="notes", name="notes.md", size=5, file={"mimeType": "text/markdown"},
+                      lastModifiedDateTime="2024-03-03T10:00:00Z", parentReference={"id": "f1"}),
+        "big": dict(id="big", name="big.bin", size=10**9, file={"mimeType": "application/octet-stream"},
+                    lastModifiedDateTime="2024-03-03T10:00:00Z", parentReference={"id": "root"}),
+    }
+    CHILDREN = {"root": ["f1", "file1"], "f1": ["notes"]}
+    BYTES = {"file1": FILE_CONTENT, "notes": b"# hi"}
+    DOWNLOAD_HOST = "files.example"
+
+    def __init__(self):
+        super().__init__()
+        self.download_auth_headers: list = []
+
+    def __call__(self, req):
+        if req.url.host == self.DOWNLOAD_HOST:  # pre-authenticated download URL on another origin
+            self.requests.append(req)
+            self.download_auth_headers.append(req.headers.get("authorization"))
+            return httpx.Response(200, content=self.BYTES[req.url.path.rsplit("/", 1)[1]])
+        return super().__call__(req)
+
+    def route(self, req):
+        path, q = req.url.path.removeprefix("/v1.0"), dict(req.url.params)
+        if req.url.host != "graph.microsoft.com":
+            return httpx.Response(404)
+        m = re.fullmatch(r"/me/drive/(root|items/([^/]+))/children", path)
+        if m:
+            parent = m.group(2) or "root"
+            ids = self.CHILDREN.get(parent, [])
+            start, size = int(q.get("$skiptoken", 0)), int(q["$top"])
+            body: dict = {"value": [self.FILES[i] for i in ids[start : start + size]]}
+            if start + size < len(ids):
+                body["@odata.nextLink"] = f"{GRAPH}{req.url.path.removeprefix('/v1.0')}?$top={size}&$skiptoken={start + size}"
+            return httpx.Response(200, json=body)
+        m = re.fullmatch(r"/me/drive/items/([^/]+)(/content)?", req.url.raw_path.decode().split("?")[0].removeprefix("/v1.0"))
+        if m:
+            if m.group(1) not in self.FILES:
+                return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+            if m.group(2):
+                return httpx.Response(302, headers={"location": f"https://{self.DOWNLOAD_HOST}/dl/{m.group(1)}"})
+            return httpx.Response(200, json=self.FILES[m.group(1)])
+        if path == "/me/messages":
+            term = q.get("$search", "").strip('"').lower()
+            hits = [x for x in MAILS if term in (x["subject"] + x["text"]).lower()]
+            start, size = int(q.get("$skip", 0)), int(q["$top"])
+            body = {"value": [self._msg(x) for x in hits[start : start + size]]}
+            if start + size < len(hits):
+                body["@odata.nextLink"] = f"{GRAPH}/me/messages?$top={size}&$skip={start + size}" + (
+                    f"&$search={q['$search']}" if "$search" in q else "")
+            return httpx.Response(200, json=body)
+        m = re.fullmatch(r"/me/messages/([^/]+)", path)
+        if m:
+            mail = next((x for x in MAILS if x["id"] == m.group(1)), None)
+            if not mail:
+                return httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+            assert 'outlook.body-content-type="text"' in req.headers.get("prefer", "")
+            return httpx.Response(200, json=self._msg(mail, full=True))
+        return httpx.Response(404, json={})
+
+    @staticmethod
+    def _msg(mail, full=False):
+        def rec(a):
+            return {"emailAddress": {"address": a}}
+
+        out = dict(id=mail["id"], conversationId=mail["thread"], subject=mail["subject"],
+                   receivedDateTime=mail["date"].replace("Z", ".0000000Z"),
+                   bodyPreview=mail["text"][:40],
+                   **{"from": {"emailAddress": {"name": mail["sender_name"], "address": mail["sender"]}}})
+        if full:
+            out.update(toRecipients=[rec(a) for a in mail["to"]], ccRecipients=[rec(a) for a in mail["cc"]],
+                       body={"contentType": "text", "content": mail["text"]})
+        return out
+
+
+def microsoft_env(tmp_path) -> Env:
+    from core.connectors.microsoft import oauth2_config
+
+    return build_env("microsoft", MicrosoftMock(), tmp_path,
+                     lambda: oauth2_config("cid", "sec", "http://x/cb"), "me/drive/items/file1")
+
+
+PROVIDERS: dict[str, Callable] = {"google": google_env, "microsoft": microsoft_env}

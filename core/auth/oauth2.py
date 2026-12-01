@@ -120,7 +120,7 @@ class OAuth2Strategy:
             try:
                 data = self._token_request({"grant_type": "refresh_token", "refresh_token": current.refresh_token})
             except AuthError as exc:
-                if exc.provider_error in ("invalid_grant", "invalid_token", "unauthorized_client"):
+                if exc.provider_error in ("invalid_grant", "invalid_token", "unauthorized_client", "interaction_required"):
                     # Grant revoked/expired at the provider: stored token is useless.
                     self.vault.delete(end_user, self.config.connector_id, tenant)
                     raise ReconnectRequired(
