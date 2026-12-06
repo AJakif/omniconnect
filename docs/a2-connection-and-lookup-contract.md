@@ -1,7 +1,7 @@
 # A2 — Connection and Lookup Contract (0.2.0-alpha)
 
 Status: draft, from the grilling session. Terms are defined in [GLOSSARY.md](../GLOSSARY.md); the identity and storage decision is in [ADR 0001](adr/0001-connection-identity.md).
-Provider behaviour (task A1) is not yet verified live. Every statement about provider capability below is a design intent until A1 confirms it.
+Provider behaviour (task A1) is verified live for personal Gmail only (section 12). Every statement about Google Workspace, Outlook.com and Microsoft 365 below is a design intent until A1 confirms it.
 
 ## 1. Connections
 
@@ -94,6 +94,7 @@ Response:
 - Coverage is `complete` or `partial`. `complete` is allowed only when the adapter proved it examined the whole window. An empty `complete` result means no Match in the window.
 - Reasons when `partial`: `provider_result_cap`, `page_limit`, `provider_search_incomplete`. Anything unproven defaults to `partial`.
 - Each request is bounded: at most 5 provider list calls and 100 message-header fetches (operator-configurable, stated in the response). If the window is not exhausted, the response is `partial` with reason `page_limit` and a `next_page_token`.
+  - Gmail (measured, section 12): list pages of 500 ids are honoured, so the 5 list calls are never the binding bound. The 100 header fetches are, because the list returns ids only and every candidate needs its headers verified. The Gmail list page size should be 500; the bounds stay at 5 / 100 until the Outlook measurements are in.
 - `next_page_token` is opaque and bound to the same Connection, address and window. Replay against another Connection fails.
 - If the provider can't filter exactly (A1 risk, notably Outlook.com recipient lookup), the adapter narrows by window plus the best coarse filter and verifies each candidate client-side. If it can't prove whole-window coverage it reports `partial` / `provider_search_incomplete`. An account type that can't meet this at all is a pilot blocker.
 
@@ -140,8 +141,42 @@ OmniConnect never persists subjects, bodies, snippets or message content. Logs r
 
 Per-tenant API keys, Cc lookups, MCP, sync, webhooks, dashboard, additional connectors.
 
-## 12. Open items (blocked on A1 live verification)
+## 12. A1 live verification results
 
-- Whether each of the four account types (personal Gmail, Google Workspace, Outlook.com, Microsoft 365) supports exact sender/recipient filtering, paging depth and the stable identifiers above.
-- Real provider result caps, to set the `provider_result_cap` conditions and per-page bounds.
-- Whether Microsoft legacy tokens can call `/me` with `Mail.Read` / `Files.Read` alone.
+Probe: `scripts/a1_probe/` (throwaway, not product code). Seeded 615 controlled messages (15 edge cases, 600 bulk) and queried them with the read-only scope the product already requests.
+
+### Status by account type
+
+| Account type | Status |
+|---|---|
+| Personal Gmail | Verified 2026-12-06 (below) |
+| Google Workspace | Not verified. Expected to match Gmail; `hd` claim marks it. No test account yet |
+| Outlook.com | Not verified. Highest risk. Blocked on Microsoft app registration (Entra tenant) and an Outlook.com mailbox |
+| Microsoft 365 work | Not verified. No work account |
+
+### Personal Gmail
+
+Identity (scopes `openid email gmail.readonly`, as the product requests):
+- ID token carries `sub` (numeric string), `email`, `email_verified`. `hd` is absent for personal accounts. ADR 0001's Google stable account ID needs no new scopes.
+
+Exact filtering. Gmail's server-side filter is a superset of the Match rule, never a subset:
+- `{from:T to:T} after:<epoch> before:<epoch>` returned every expected Match (0 missing of 407), including upper-case sender and recipient and multi-recipient To.
+- Not exact, so client-side verification is required:
+  - A plus-address of the target (`user+tag@domain`) matches `from:` and `to:`. Gmail ignores the `+tag`; the Match rule does not.
+  - `to:` also matches a Cc-only message.
+  - `before:` is inclusive at the boundary second: a message dated exactly `until` was returned. The half-open window needs a client-side date check. `after:` is inclusive at `since`, and a message one second earlier was excluded.
+- Not matched (good): similar domain, prefixed username, subdomain. No substring matching on full addresses.
+
+Paging and caps:
+- `maxResults=500` is honoured. A 716-id window came back in 2 pages. No result cap was hit; the ceiling above about 716 results per query is unmeasured.
+- Paging ends cleanly (no `nextPageToken`), so `complete` is provable.
+- `resultSizeEstimate` is unreliable (201 reported for a 411-result query). Never use it.
+- The list returns ids only; headers need one fetch per candidate.
+
+Consequence for Coverage: `provider_result_cap` and `provider_search_incomplete` were not triggered on personal Gmail. `page_limit` is the only partial reason expected there.
+
+### Still open
+
+- Outlook.com exact recipient and sender filtering, paging depth, real result caps, and whether extended-property seeding lands received messages. Pilot blocker if exact lookup cannot be proven.
+- Microsoft 365 work and Google Workspace: all items above.
+- Whether Microsoft legacy tokens can call `/me` with `Mail.Read` / `Files.Read` alone. Not testable until the Microsoft app exists; `probe.py identity` is ready to run.

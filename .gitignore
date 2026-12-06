@@ -242,3 +242,6 @@ project_docs/
 *.db
 /.claude/settings.json
 /.claude/settings.local.json
+
+# A1 probe: local tokens and raw provider output
+scripts/a1_probe/.state/
